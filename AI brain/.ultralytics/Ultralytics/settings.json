@@ -1,0 +1,19 @@
+{
+  "settings_version": "0.0.8",
+  "datasets_dir": "D:\\Du an\\datasets",
+  "weights_dir": "weights",
+  "runs_dir": "runs",
+  "uuid": "0b29eab3a7e5ffb04f92947e03f00a6617803205388dd04eea20cb98ada4d4b9",
+  "sync": true,
+  "api_key": "",
+  "openai_api_key": "",
+  "clearml": true,
+  "comet": true,
+  "dvc": true,
+  "mlflow": true,
+  "raytune": true,
+  "tensorboard": false,
+  "wandb": false,
+  "vscode_msg": true,
+  "openvino_msg": true
+}

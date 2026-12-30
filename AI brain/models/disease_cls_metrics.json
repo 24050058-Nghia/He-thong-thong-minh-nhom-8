@@ -1,0 +1,37 @@
+{
+  "task": "classify",
+  "backbone": "D:\\Du an\\AI brain\\yolov8n.pt",
+  "epochs": 15,
+  "imgsz": 224,
+  "classes": {
+    "0": "Bacterial",
+    "1": "fungal",
+    "2": "healthy"
+  },
+  "dataset": {
+    "train": {
+      "Bacterial": 732,
+      "fungal": 581,
+      "healthy": 1049
+    },
+    "val": {
+      "Bacterial": 75,
+      "fungal": 75,
+      "healthy": 75
+    },
+    "test": {
+      "Bacterial": 75,
+      "fungal": 75,
+      "healthy": 76
+    }
+  },
+  "corrupt_skipped": 0,
+  "val": {
+    "top1_accuracy": 0.8444,
+    "top5_accuracy": 1.0
+  },
+  "test": {
+    "top1_accuracy": 0.823,
+    "top5_accuracy": 1.0
+  }
+}

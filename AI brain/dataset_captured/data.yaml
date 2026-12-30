@@ -1,0 +1,9 @@
+path: D:/Du an/AI brain/dataset_captured
+train: images/train
+val: images/val
+test: images/val
+nc: 3
+names:
+  0: Damaged
+  1: Harvest
+  2: Vegetative

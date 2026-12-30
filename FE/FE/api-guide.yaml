@@ -1,0 +1,465 @@
+openapi: 3.0.3
+info:
+  title: Smart Terrace Garden API Guide (Nhóm 8)
+  version: 0.1.0-sprint1
+  description: |
+    Tài liệu API chuẩn OpenAPI 3.0 cho FE Web Dashboard / Mobile App kết nối tới Backend (Laptop).
+    Có thể import trực tiếp file này vào **Postman / Insomnia / Swagger Editor**.
+
+    ### Kết nối Realtime (ngoài REST API)
+    - **SSE (khuyên dùng cho Web Dashboard):** `GET http://<IP-BE>:8000/api/realtime/stream`
+      ```js
+      const es = new EventSource("http://<IP-BE>:8000/api/realtime/stream");
+      es.onmessage = (e) => {
+        const msg = JSON.parse(e.data); // { type: "telemetry", data: SystemStatusResponse }
+        console.log(msg.data.telemetry);
+      };
+      ```
+    - **WebSocket:** `ws://<IP-BE>:8000/ws/realtime`
+      - Nhận gói JSON `{ "type": "telemetry", "data": SystemStatusResponse }` mỗi ~1 giây.
+      - Gửi `"PING"` để yêu cầu trả lại snapshot ngay lập tức.
+
+    ### Hiển thị Camera USB trên Web
+    ```html
+    <img src="http://<IP-BE>:8000/api/camera/stream" alt="Garden USB Camera" />
+    ```
+
+servers:
+  - url: http://localhost:8000
+    description: Local Backend (cùng máy)
+  - url: http://{backendIp}:8000
+    description: Backend trong mạng LAN (máy FE khác gọi tới)
+    variables:
+      backendIp:
+        default: 192.168.1.100
+
+tags:
+  - name: System
+    description: Kiểm tra server, trạng thái hiện tại & luồng realtime
+  - name: Sensors
+    description: Lịch sử dữ liệu cảm biến
+  - name: Logs
+    description: Nhật ký bật/tắt máy bơm, quạt, màn che
+  - name: Control
+    description: Điều khiển chế độ, máy bơm, quạt, màn che
+  - name: Emergency
+    description: Dừng khẩn cấp ALL_OFF & mở khóa RESET_OFF
+  - name: Camera
+    description: Truyền hình ảnh trực tiếp từ USB Webcam
+  - name: ESP32
+    description: Endpoint nhận dữ liệu từ ESP32-S3 (khi dùng Wi-Fi)
+
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Kiểm tra tình trạng Backend, Database và nguồn ESP32
+      responses:
+        "200":
+          description: Server hoạt động bình thường
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  version: { type: string, example: 0.1.0-sprint1 }
+                  database: { type: string, example: mysql }
+                  serial_source: { type: string, example: serial }
+
+  /api/status:
+    get:
+      tags: [System]
+      summary: Lấy snapshot thông số cảm biến & trạng thái thiết bị mới nhất
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemStatusResponse"
+
+  /api/realtime/stream:
+    get:
+      tags: [System]
+      summary: Luồng thông số vườn realtime qua Server-Sent Events (SSE)
+      responses:
+        "200":
+          description: "Luồng SSE (mỗi sự kiện dạng data: {\"type\":\"telemetry\",\"data\":...})"
+          content:
+            text/event-stream:
+              schema:
+                type: string
+
+  /api/sensors/history:
+    get:
+      tags: [Sensors]
+      summary: Lấy lịch sử thông số cảm biến để vẽ biểu đồ
+      parameters:
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 2000, default: 100 }
+        - in: query
+          name: minutes
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 10080 }
+          description: Lọc dữ liệu trong N phút gần nhất
+        - in: query
+          name: order
+          schema: { type: string, enum: [asc, desc], default: asc }
+      responses:
+        "200":
+          description: Danh sách bản ghi cảm biến
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SensorReadingOut"
+
+  /api/logs/actions:
+    get:
+      tags: [Logs]
+      summary: Lấy nhật ký hoạt động bơm tưới, quạt, màn che, hệ thống
+      parameters:
+        - in: query
+          name: device
+          required: false
+          schema: { type: string, enum: [PUMP, FAN, SHADE, SYSTEM] }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 100 }
+      responses:
+        "200":
+          description: Danh sách log thao tác mới nhất trước
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ActuatorLogOut"
+
+  /api/mode:
+    post:
+      tags: [Control]
+      summary: Chuyển chế độ hoạt động (MANUAL / AUTO / AI)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode: { type: string, enum: [AUTO, AI, MANUAL], example: MANUAL }
+                reason: { type: string, maxLength: 255, example: Nguoi dung chon che do thu cong }
+      responses:
+        "200":
+          description: Đổi chế độ thành công
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommandResponse"
+        "409":
+          description: Hệ thống đang bị khóa ALL_OFF
+        "503":
+          description: ESP32-S3 chưa kết nối
+
+  /api/control/pump:
+    post:
+      tags: [Control]
+      summary: Bật hoặc tắt máy bơm nước (và lưu log vào MySQL)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [on]
+              properties:
+                on: { type: boolean, example: true }
+                pwm: { type: integer, minimum: 0, maximum: 255, default: 200, example: 220 }
+                reason: { type: string, maxLength: 255, example: Bat bom tu giao dien Web }
+      responses:
+        "200":
+          description: Đã gửi lệnh xuống ESP32-S3
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommandResponse"
+        "409":
+          description: Đang khóa khẩn cấp ALL_OFF
+        "503":
+          description: ESP32-S3 chưa kết nối
+
+  /api/control/fan:
+    post:
+      tags: [Control]
+      summary: Bật hoặc tắt quạt làm mát (và lưu log vào MySQL)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [on]
+              properties:
+                on: { type: boolean, example: true }
+                pwm: { type: integer, minimum: 0, maximum: 255, default: 200, example: 200 }
+                reason: { type: string, maxLength: 255, example: Bat quat tu giao dien Web }
+      responses:
+        "200":
+          description: Đã gửi lệnh xuống ESP32-S3
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommandResponse"
+
+  /api/control/shade:
+    post:
+      tags: [Control]
+      summary: Điều khiển kéo màn che (OPEN / CLOSE / STOP)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [OPEN, CLOSE, STOP], example: CLOSE }
+                pwm: { type: integer, minimum: 0, maximum: 255, default: 180 }
+                auto_stop_sec: { type: number, minimum: 0, maximum: 30, nullable: true, example: 3.0 }
+                reason: { type: string, maxLength: 255 }
+      responses:
+        "200":
+          description: Đã gửi lệnh màn che
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommandResponse"
+
+  /api/emergency/all-off:
+    post:
+      tags: [Emergency]
+      summary: Dừng khẩn cấp toàn bộ máy bơm & quạt/màn che (ALL_OFF)
+      responses:
+        "200":
+          description: Đã khóa khẩn cấp hệ thống
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommandResponse"
+
+  /api/emergency/reset:
+    post:
+      tags: [Emergency]
+      summary: Mở khóa khẩn cấp (RESET_OFF)
+      responses:
+        "200":
+          description: Đã mở khóa
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommandResponse"
+
+  /api/ping:
+    post:
+      tags: [System]
+      summary: Gửi PING kiểm tra kết nối tới ESP32-S3
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommandResponse"
+
+  /api/camera/devices:
+    get:
+      tags: [Camera]
+      summary: Quét các cổng USB Camera đang kết nối trên Laptop BE
+      responses:
+        "200":
+          description: Danh sách index camera khả dụng
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    index: { type: integer, example: 1 }
+                    available: { type: boolean, example: true }
+                    width: { type: integer, example: 640 }
+                    height: { type: integer, example: 480 }
+
+  /api/camera/status:
+    get:
+      tags: [Camera]
+      summary: Kiểm tra trạng thái USB Camera hiện tại
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  available: { type: boolean, example: true }
+                  source: { type: string, enum: [webcam, simulator, unavailable], example: webcam }
+                  camera_index: { type: integer, example: 0 }
+
+  /api/camera/snapshot:
+    get:
+      tags: [Camera]
+      summary: Lấy 1 ảnh JPEG tức thời từ USB Camera
+      responses:
+        "200":
+          description: Ảnh JPEG
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        "503":
+          description: Chưa kết nối USB Camera
+
+  /api/camera/stream:
+    get:
+      tags: [Camera]
+      summary: Stream video MJPEG trực tiếp từ USB Camera
+      parameters:
+        - in: query
+          name: fps
+          schema: { type: number, minimum: 1, maximum: 30, default: 10 }
+      responses:
+        "200":
+          description: Luồng video MJPEG
+          content:
+            multipart/x-mixed-replace:
+              schema:
+                type: string
+                format: binary
+        "503":
+          description: Chưa kết nối USB Camera
+
+  /api/camera/capture:
+    post:
+      tags: [Camera]
+      summary: Chụp và lưu ảnh vào thư mục captures/ trên server
+      responses:
+        "200":
+          description: Thông tin file ảnh đã lưu
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  filename: { type: string, example: garden_20261209_085000_123456.jpg }
+                  url: { type: string, example: /captures/garden_20261209_085000_123456.jpg }
+                  captured_at: { type: string, format: date-time }
+                  source: { type: string, enum: [webcam, simulator] }
+
+  /api/esp32/telemetry:
+    post:
+      tags: [ESP32]
+      summary: Nhận dữ liệu từ ESP32-S3 qua Wi-Fi HTTP (khi USE_WIFI=1)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Esp32Telemetry"
+      responses:
+        "200":
+          description: Trả về danh sách lệnh đang chờ thực thi
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, example: true }
+                  commands:
+                    type: array
+                    items: { type: string }
+                    example: ["PUMP:1,200"]
+
+components:
+  schemas:
+    Esp32Telemetry:
+      type: object
+      properties:
+        temp: { type: number, example: 29.4, description: Nhiệt độ không khí (°C) }
+        hum: { type: number, example: 65.2, description: Độ ẩm không khí (%) }
+        lux: { type: integer, example: 12400, description: Cường độ ánh sáng (Lux) }
+        soil_adc: { type: integer, example: 2100, description: Giá trị ADC độ ẩm đất }
+        soil_pct: { type: integer, minimum: 0, maximum: 100, example: 62, description: Độ ẩm đất (%) }
+        pump: { type: integer, enum: [0, 1], example: 0, description: Trạng thái bơm (0=Tắt, 1=Bật) }
+        pump_pwm: { type: integer, minimum: 0, maximum: 255, example: 0 }
+        fan: { type: integer, enum: [0, 1], example: 0, description: Trạng thái quạt (0=Tắt, 1=Bật) }
+        fan_pwm: { type: integer, minimum: 0, maximum: 255, example: 0 }
+        shade: { type: string, enum: [OPEN, CLOSE, STOP], example: OPEN }
+        cha_dir: { type: integer, enum: [-1, 0, 1], example: 0 }
+        cha_pwm: { type: integer, minimum: 0, maximum: 255, example: 0 }
+        mode: { type: string, enum: [AUTO, AI, MANUAL, ALL_OFF], example: MANUAL }
+        all_off: { type: integer, enum: [0, 1], example: 0 }
+        oled: { type: integer, enum: [0, 1], example: 1 }
+        aht: { type: integer, enum: [0, 1], example: 1 }
+        bh: { type: integer, enum: [0, 1], example: 1 }
+
+    SystemStatusResponse:
+      type: object
+      properties:
+        connected: { type: boolean, example: true }
+        source: { type: string, enum: [serial, wifi, simulator, disconnected], example: serial }
+        serial_port: { type: string, nullable: true, example: COM3 }
+        last_updated: { type: string, format: date-time, nullable: true }
+        telemetry:
+          $ref: "#/components/schemas/Esp32Telemetry"
+
+    CommandResponse:
+      type: object
+      properties:
+        ok: { type: boolean, example: true }
+        command: { type: string, example: "PUMP:1,220" }
+        message: { type: string, example: "Sent 'PUMP:1,220' via serial." }
+        telemetry:
+          $ref: "#/components/schemas/Esp32Telemetry"
+
+    SensorReadingOut:
+      type: object
+      properties:
+        id: { type: integer }
+        recorded_at: { type: string, format: date-time }
+        temp: { type: number }
+        hum: { type: number }
+        lux: { type: integer }
+        soil_adc: { type: integer }
+        soil_pct: { type: integer }
+        pump: { type: boolean }
+        pump_pwm: { type: integer }
+        fan: { type: boolean }
+        fan_pwm: { type: integer }
+        shade: { type: string }
+        cha_dir: { type: integer }
+        cha_pwm: { type: integer }
+        mode: { type: string }
+        all_off: { type: boolean }
+        oled_ok: { type: boolean }
+        aht_ok: { type: boolean }
+        bh_ok: { type: boolean }
+        source: { type: string }
+
+    ActuatorLogOut:
+      type: object
+      properties:
+        id: { type: integer }
+        created_at: { type: string, format: date-time }
+        sensor_reading_id: { type: integer, nullable: true }
+        device: { type: string, enum: [PUMP, FAN, SHADE, SYSTEM] }
+        action: { type: string }
+        pwm: { type: integer }
+        mode: { type: string }
+        triggered_by: { type: string, enum: [USER, AI, HARDWARE, SAFETY] }
+        reason: { type: string }

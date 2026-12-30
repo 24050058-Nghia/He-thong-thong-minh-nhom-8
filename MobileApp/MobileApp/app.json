@@ -1,0 +1,41 @@
+{
+  "expo": {
+    "name": "Nông Trại Xà Lách AI",
+    "slug": "vuon-xa-lach-ai-nhom8",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "backgroundColor": "#1F6E38"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Ứng dụng cần quyền Camera để chụp ảnh lá rau kiểm tra sâu bệnh.",
+        "NSPhotoLibraryUsageDescription": "Ứng dụng cần quyền Thư viện ảnh để chọn ảnh lá rau kiểm tra sâu bệnh.",
+        "NSLocalNetworkUsageDescription": "Ứng dụng kết nối mạng Wi-Fi nội bộ với máy trạm tại vườn rau để đồng bộ cảm biến và điều khiển tưới.",
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true,
+          "NSAllowsLocalNetworking": true
+        }
+      }
+    },
+    "android": {
+      "usesCleartextTraffic": true,
+      "permissions": [
+        "CAMERA",
+        "READ_MEDIA_IMAGES"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Cho phép chọn ảnh lá rau xà lách để AI kiểm tra sâu bệnh.",
+          "cameraPermission": "Cho phép chụp ảnh lá rau xà lách ngoài vườn để AI khám bệnh."
+        }
+      ],
+      "expo-status-bar"
+    ]
+  }
+}
